@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Klimaat">
+<title>Klimaat-overzicht</title>
+<style>
+  body { margin: 0; background: #fff; font-family: -apple-system, system-ui, sans-serif; color: #111; }
+  nav { position: sticky; top: 0; z-index: 2; display: flex; gap: 6px; padding: 8px;
+        background: rgba(255,255,255,.95); border-bottom: 1px solid #e5e5e5; }
+  nav a { flex: 1; text-align: center; padding: 8px 0; border-radius: 8px; background: #f2f2f2;
+          color: #111; text-decoration: none; font-size: 15px; font-weight: 600; }
+  section { scroll-margin-top: 56px; }
+  img { display: block; width: 100%; max-width: 600px; margin: 0 auto; }
+  footer { max-width: 600px; margin: 12px auto 28px; padding: 0 12px; font-size: 13px; color: #666; }
+  footer a { color: #1d70b8; }
+</style>
+</head>
+<body>
+<nav>
+  <a href="#air">🌍 Lucht</a>
+  <a href="#sst">🌊 Zee</a>
+  <a href="#nino">🔥 El Niño</a>
+</nav>
+<section id="air"><img data-src="climate_air_mobile.png" alt="Luchttemperatuur"></section>
+<section id="sst"><img data-src="climate_sst_mobile.png" alt="Zeetemperatuur"></section>
+<section id="nino"><img data-src="climate_nino_mobile.png" alt="El Niño 3.4"></section>
+<footer>
+  <a href="climate_overview_mobile.pdf">PDF</a> ·
+  Brede versies: <a href="climate_air_desktop.png">lucht</a>,
+  <a href="climate_sst_desktop.png">zee</a>,
+  <a href="climate_nino_desktop.png">El Niño</a><br>
+  Wordt elke dag automatisch bijgewerkt. Data: Copernicus Climate Pulse / Climate Reanalyzer.
+</footer>
+<script>
+  // always fetch today's images, never a cached copy
+  var v = Date.now();
+  document.querySelectorAll("img[data-src]").forEach(function (img) {
+    img.src = img.dataset.src + "?v=" + v;
+  });
+</script>
+</body>
+</html>
