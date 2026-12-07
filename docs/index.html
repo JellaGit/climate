@@ -6,40 +6,194 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Klimaat">
 <title>Klimaat-overzicht</title>
+<script src="https://cdn.plot.ly/plotly-2.35.2.min.js" charset="utf-8"></script>
 <style>
-  body { margin: 0; background: #fff; font-family: -apple-system, system-ui, sans-serif; color: #111; }
-  nav { position: sticky; top: 0; z-index: 2; display: flex; gap: 6px; padding: 8px;
-        background: rgba(255,255,255,.95); border-bottom: 1px solid #e5e5e5; }
+  :root { --grey: #6b6b6b; --line: #e6e6e6; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: #fff; color: #111;
+         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; }
+  nav { position: sticky; top: 0; z-index: 10; display: flex; gap: 6px; padding: 8px;
+        background: rgba(255,255,255,.96); border-bottom: 1px solid var(--line); }
   nav a { flex: 1; text-align: center; padding: 8px 0; border-radius: 8px; background: #f2f2f2;
           color: #111; text-decoration: none; font-size: 15px; font-weight: 600; }
-  section { scroll-margin-top: 56px; }
-  img { display: block; width: 100%; max-width: 600px; margin: 0 auto; }
-  footer { max-width: 600px; margin: 12px auto 28px; padding: 0 12px; font-size: 13px; color: #666; }
+  nav a.active { background: #111; color: #fff; }
+  main { max-width: 1500px; margin: 0 auto; }
+  section { scroll-margin-top: 58px; padding: 16px 14px 22px; border-bottom: 1px solid var(--line); }
+  .head h2 { margin: 0; font-size: 20px; }
+  .head .sub { color: var(--grey); font-size: 13px; margin-top: 2px; }
+  .big { font-size: 40px; font-weight: 800; line-height: 1.1; margin-top: 10px; }
+  .state { font-size: 14px; margin-top: 2px; }
+  .body { margin-top: 10px; }
+  .chart { width: 100%; height: 62vw; min-height: 330px; max-height: 520px; }
+  .records { margin-top: 8px; }
+  .records h3 { font-size: 12px; letter-spacing: .06em; color: var(--grey); margin: 14px 0 4px;
+                padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+  .row { display: flex; justify-content: space-between; gap: 10px; padding: 5px 0; font-size: 14px; }
+  .row .v { font-weight: 700; text-align: right; white-space: nowrap; }
+  .row .s { display: block; font-size: 11.5px; color: var(--grey); font-weight: 400; }
+  .hint { font-size: 12px; color: var(--grey); margin-top: 2px; }
+  footer { max-width: 1500px; margin: 10px auto 30px; padding: 0 14px; font-size: 12.5px; color: var(--grey); }
   footer a { color: #1d70b8; }
+  /* Wide screens: headline left, records right of the chart */
+  @media (min-width: 900px) {
+    section { padding: 22px 24px 28px; }
+    .head { display: flex; align-items: baseline; gap: 22px; flex-wrap: wrap; }
+    .big { margin-top: 0; font-size: 34px; }
+    .body { display: grid; grid-template-columns: minmax(0, 1fr) 330px; gap: 22px; align-items: start; }
+    .chart { height: 520px; max-height: none; }
+    .records { margin-top: 0; }
+  }
 </style>
 </head>
 <body>
-<nav>
-  <a href="#air">🌍 Lucht</a>
-  <a href="#sst">🌊 Zee</a>
-  <a href="#nino">🔥 El Niño</a>
-</nav>
-<section id="air"><img data-src="climate_air_mobile.png" alt="Luchttemperatuur"></section>
-<section id="sst"><img data-src="climate_sst_mobile.png" alt="Zeetemperatuur"></section>
-<section id="nino"><img data-src="climate_nino_mobile.png" alt="El Niño 3.4"></section>
-<footer>
-  <a href="climate_overview_mobile.pdf">PDF</a> ·
-  Brede versies: <a href="climate_air_desktop.png">lucht</a>,
-  <a href="climate_sst_desktop.png">zee</a>,
-  <a href="climate_nino_desktop.png">El Niño</a><br>
-  Wordt elke dag automatisch bijgewerkt. Data: Copernicus Climate Pulse / Climate Reanalyzer.
-</footer>
+<nav id="nav"></nav>
+<main id="main"><p style="padding:20px">Laden…</p></main>
+<footer id="foot"></footer>
 <script>
-  // always fetch today's images, never a cached copy
-  var v = Date.now();
-  document.querySelectorAll("img[data-src]").forEach(function (img) {
-    img.src = img.dataset.src + "?v=" + v;
+const MONTHS_L = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
+const MONTH_STARTS = [0,31,59,90,120,151,181,212,243,273,304,334];
+const ICON = {air: "🌍", sst: "🌊", nino: "🔥"};
+const NL = {air: "Lucht", sst: "Zee", nino: "El Niño"};
+const isWide = () => window.matchMedia("(min-width: 900px)").matches;
+const f2 = v => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(2);
+
+function enso(v) {
+  return v >= 1.5 ? "strong El Niño level" : v >= 0.5 ? "El Niño level"
+       : v <= -0.5 ? "La Niña level" : "neutral";
+}
+function dayLabel(cy, i) {
+  const d = new Date(Date.UTC(cy, 0, 1) + i * 864e5);
+  return d.getUTCDate().toString().padStart(2, "0") + " " + MONTHS_L[d.getUTCMonth()] + " " + cy;
+}
+function hoverText(d, i) {
+  const t = d.cur[i], c = d.clim[i], r = d.ref[i];
+  if (t === null) return null;
+  const L = [`<b>${dayLabel(d.cy, i)}</b>${d.is_prelim[i] ? " (preliminary)" : ""}`,
+             `Temperature: ${t.toFixed(2)} °C`];
+  if (d.ref_kind === "pi") {
+    L.push(`Pre-industrial: ${r.toFixed(2)} °C`,
+           `vs 1991–2020: ${f2(t - c)} °C`,
+           `<b>vs pre-industrial: ${f2(t - r)} °C</b>`);
+  } else {
+    L.push(`1991–2020 mean: ${c.toFixed(2)} °C`, `<b>Anomaly: ${f2(t - c)} °C</b>`);
+    if (d.pi_est) L.push(`vs pre-industrial (est.): ${f2(t - c + d.pi_est)} °C`);
+    if (d.rel && d.rel[i] !== null) L.push(`Relative index: ${f2(d.rel[i])} (${enso(d.rel[i])})`);
+  }
+  return L.join("<br>");
+}
+
+function traces(d) {
+  const x = [...Array(366).keys()];
+  const T = [];
+  const years = Object.keys(d.years).map(Number).sort((a, b) => a - b);
+  const grey = years.filter(y => !(String(y) in d.highlight));
+  grey.forEach((y, k) => T.push({
+    x, y: d.years[y], type: "scattergl", mode: "lines", hoverinfo: "skip",
+    line: {color: "#c4c4c4", width: 0.6}, opacity: 0.7,
+    legendgroup: "grey", showlegend: k === 0, name: `${grey[0]}–${grey[grey.length - 1]}`}));
+  Object.entries(d.highlight).forEach(([y, col]) => T.push({
+    x, y: d.years[y], type: "scatter", mode: "lines", hoverinfo: "skip",
+    line: {color: col, width: 1.6}, name: y}));
+  T.push({x, y: d.clim, mode: "lines", hoverinfo: "skip", name: "1991–2020",
+          line: {color: "#333", width: 1.2, dash: "dash"}});
+  if (d.ref_kind === "pi") T.push({x, y: d.ref, mode: "lines", hoverinfo: "skip",
+          name: "Pre-industrial", line: {color: "#2a9d8f", width: 2.2}});
+  if (d.pi_est) T.push({x, y: d.clim.map(v => v === null ? null : v - d.pi_est), mode: "lines",
+          hoverinfo: "skip", name: "Pre-ind. (est.)", line: {color: "#2a9d8f", width: 2, dash: "longdash"}});
+  d.thresholds.forEach(t => T.push({x, y: d.ref.map(v => v === null ? null : v + t.off),
+          mode: "lines", hoverinfo: "skip", name: t.label, line: {color: t.color, width: 1, dash: "dot"}}));
+  if (d.rel) T.push({x, y: d.clim.map((v, i) => v === null || d.rel[i] === null ? null : v + d.rel[i]),
+          mode: "lines", hoverinfo: "skip", name: `${d.cy} relative`,
+          line: {color: "#2d6a4f", width: 1.6, dash: "dash"}});
+  T.push({x, y: d.cur_final, mode: "lines", name: String(d.cy), hoverinfo: "skip",
+          legendgroup: "cy", line: {color: "#111", width: 2.6}});
+  if (d.is_prelim.some(Boolean)) {
+    const py = d.cur.map((v, i) => d.is_prelim[i] ? v : null);
+    T.push({x, y: py, mode: "markers", name: "Preliminary", hoverinfo: "skip",
+            marker: {color: "#9d0208", size: 5}});
+  }
+  // one invisible trace carries the tooltip for every day of the current year
+  T.push({x, y: d.cur, mode: "markers", marker: {size: 9, opacity: 0}, showlegend: false,
+          legendgroup: "cy", hovertext: x.map(i => hoverText(d, i)),
+          hovertemplate: "%{hovertext}<extra></extra>"});
+  return T;
+}
+
+function layout(d) {
+  const wide = isWide();
+  return {
+    margin: {l: 44, r: 10, t: 8, b: wide ? 40 : 30},
+    hovermode: "closest", hoverdistance: -1, spikedistance: -1,
+    hoverlabel: {bgcolor: "#fff", bordercolor: "#111", font: {color: "#111", size: wide ? 13 : 12}},
+    xaxis: {range: [0, 365], tickvals: MONTH_STARTS,
+            ticktext: wide ? MONTHS_L : MONTHS_L.map(m => m[0]),
+            showspikes: true, spikemode: "across", spikethickness: 1, spikecolor: "#999",
+            spikedash: "dot", gridcolor: "#eee", fixedrange: !wide},
+    yaxis: {title: {text: "°C", standoff: 4}, gridcolor: "#eee", fixedrange: !wide},
+    legend: {orientation: "h", x: 0, y: -0.1, yanchor: "top", font: {size: wide ? 12 : 10.5}},
+    showlegend: true, plot_bgcolor: "#fff", paper_bgcolor: "#fff",
+    font: {family: "-apple-system, Segoe UI, system-ui, sans-serif"},
+  };
+}
+
+function recordsHTML(d) {
+  let h = "";
+  d.rows.forEach(r => {
+    if (r.header) { h += `<h3>${r.label}</h3>`; return; }
+    h += `<div class="row"><span>${r.label}</span><span class="v" style="color:${r.color || "#111"}">` +
+         `${r.value}${r.sub ? `<span class="s">${r.sub}</span>` : ""}</span></div>`;
   });
+  return h;
+}
+
+function render(data) {
+  document.getElementById("nav").innerHTML = data.datasets.map(d =>
+    `<a href="#${d.key}" data-k="${d.key}">${ICON[d.key] || ""} ${NL[d.key] || d.name}</a>`).join("");
+  document.getElementById("main").innerHTML = data.datasets.map(d => `
+    <section id="${d.key}">
+      <div class="head">
+        <div><h2>${d.title}</h2><div class="sub">Latest: ${d.day}${d.day_prelim ? " (preliminary)" : ""} · ${d.sub}</div></div>
+        <div><div class="big" style="color:${d.gap_color}">${f2(d.gap)} °C</div><div class="state">${d.state}</div></div>
+      </div>
+      <div class="body">
+        <div><div class="chart" id="chart-${d.key}"></div>
+             <div class="hint">Hover / tik op de grafiek voor de waarden van ${d.cy} · klik in de legenda om lijnen aan/uit te zetten (dubbelklik = alleen die lijn)${isWide() ? " · sleep om in te zoomen, dubbelklik om terug te gaan" : ""}</div></div>
+        <div class="records">${recordsHTML(d)}</div>
+      </div>
+    </section>`).join("");
+  data.datasets.forEach(d => Plotly.newPlot(`chart-${d.key}`, traces(d), layout(d),
+    {responsive: true, displaylogo: false, displayModeBar: isWide(), showTips: false,
+     modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d", "toggleSpikelines"]}));
+  document.getElementById("foot").innerHTML =
+    `Bijgewerkt: ${data.updated} · Lucht: ${data.datasets[0].source} · Zee & El Niño: Climate Reanalyzer (NOAA OISST)<br>` +
+    `<a href="climate_overview_mobile.pdf">PDF</a> · Afbeeldingen: ` +
+    data.datasets.map(d => `<a href="climate_${d.key}_desktop.png">${NL[d.key] || d.name}</a>`).join(", ");
+
+  // highlight the section in view
+  const links = [...document.querySelectorAll("nav a")];
+  const obs = new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting) links.forEach(a => a.classList.toggle("active", a.dataset.k === e.target.id));
+  }), {rootMargin: "-40% 0px -55% 0px"});
+  document.querySelectorAll("section").forEach(s => obs.observe(s));
+
+  // switch phone <-> desktop styling when the window width crosses the breakpoint
+  let wasWide = isWide();
+  window.addEventListener("resize", () => {
+    if (isWide() === wasWide) return;
+    wasWide = isWide();
+    data.datasets.forEach(d => {
+      Plotly.relayout(`chart-${d.key}`, layout(d));
+      Plotly.react(`chart-${d.key}`, document.getElementById(`chart-${d.key}`).data, layout(d),
+        {responsive: true, displaylogo: false, displayModeBar: wasWide, showTips: false});
+    });
+  });
+}
+
+fetch("data.json?v=" + Date.now())
+  .then(r => r.json())
+  .then(render)
+  .catch(e => { document.getElementById("main").innerHTML =
+    `<p style="padding:20px">Kon de data niet laden (${e}). Probeer het later opnieuw.</p>`; });
 </script>
 </body>
 </html>
