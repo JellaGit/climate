@@ -703,36 +703,9 @@ def draw_desktop(fig, c, cids, hint=""):
 # ---------------------------------------------------------------------------
 # Phone layout: headline -> chart -> records
 # ---------------------------------------------------------------------------
-def draw_mobile(fig, c, cids, hint=""):
-    ds = c["ds"]
-    w_in, h_in = size_in(fig)
-    fs = min(1.6, max(0.6, h_in / MOBILE_SIZE[1]), max(0.6, w_in / MOBILE_SIZE[0]))
-    cur, last, day, gap, rec = c["cur"], c["last"], c["day"], c["gap"], c["rec"]
-    col = level_color(ds, gap)
-    L, R = 0.06, 0.94
-
-    # 1. Current value & anomaly
-    fig.text(L, 0.975, ds["title"], fontsize=14 * fs, fontweight="bold", va="top")
-    fig.text(L, 0.945, f"Latest: {day:%a %d %b %Y}"
-             + (" (preliminary)" if c["is_prelim"][last] else "")
-             + f" · {ds['sub']}",
-             fontsize=6.8 * fs, color=GREY, va="top")
-    if hint:
-        fig.text(R, 0.995, hint, ha="right", va="top", fontsize=6 * fs, color=GREY)
-    fig.text(L, 0.92, f"{gap:+.2f} °C", fontsize=30 * fs, fontweight="bold",
-             color=col, va="top")
-    fig.text(L, 0.865, state_text(c), fontsize=8.5 * fs, va="top")
-
-    # 2. Chart
-    ax = fig.add_axes([0.13, 0.55, 0.83, 0.28])
-    groups, cur_line = plot_lines(ax, c, mobile=True)
-    dot, = ax.plot([last], [cur[last]], "o", color=col, ms=5 * fs, zorder=6)
-    style_axes(ax, mobile=True, fs=fs)
-    leg = ax.legend(loc="upper center", bbox_to_anchor=(0.45, -0.07), ncol=4,
-                    fontsize=6.8 * fs, frameon=False, handlelength=1.4,
-                    columnspacing=0.9)
-
-    # 3. Records
+def record_rows(c):
+    """(label, value, sub, colour-or-'h') rows shared by phone PNG and web page."""
+    ds, rec = c["ds"], c["rec"]
     ref = ds["ref_short"]
     t, td = rec["warmest"]
     a, ad = rec["max_anom"]
@@ -765,6 +738,40 @@ def draw_mobile(fig, c, cids, hint=""):
         rows.append((f"Longest {label}", days(s['max']),
                      f"{s['start']:%d %b %y} – {s['end']:%d %b %y}"
                      if s["max"] else "", None))
+    return rows
+
+
+def draw_mobile(fig, c, cids, hint=""):
+    ds = c["ds"]
+    w_in, h_in = size_in(fig)
+    fs = min(1.6, max(0.6, h_in / MOBILE_SIZE[1]), max(0.6, w_in / MOBILE_SIZE[0]))
+    cur, last, day, gap, rec = c["cur"], c["last"], c["day"], c["gap"], c["rec"]
+    col = level_color(ds, gap)
+    L, R = 0.06, 0.94
+
+    # 1. Current value & anomaly
+    fig.text(L, 0.975, ds["title"], fontsize=14 * fs, fontweight="bold", va="top")
+    fig.text(L, 0.945, f"Latest: {day:%a %d %b %Y}"
+             + (" (preliminary)" if c["is_prelim"][last] else "")
+             + f" · {ds['sub']}",
+             fontsize=6.8 * fs, color=GREY, va="top")
+    if hint:
+        fig.text(R, 0.995, hint, ha="right", va="top", fontsize=6 * fs, color=GREY)
+    fig.text(L, 0.92, f"{gap:+.2f} °C", fontsize=30 * fs, fontweight="bold",
+             color=col, va="top")
+    fig.text(L, 0.865, state_text(c), fontsize=8.5 * fs, va="top")
+
+    # 2. Chart
+    ax = fig.add_axes([0.13, 0.55, 0.83, 0.28])
+    groups, cur_line = plot_lines(ax, c, mobile=True)
+    dot, = ax.plot([last], [cur[last]], "o", color=col, ms=5 * fs, zorder=6)
+    style_axes(ax, mobile=True, fs=fs)
+    leg = ax.legend(loc="upper center", bbox_to_anchor=(0.45, -0.07), ncol=4,
+                    fontsize=6.8 * fs, frameon=False, handlelength=1.4,
+                    columnspacing=0.9)
+
+    # 3. Records
+    rows = record_rows(c)
     yy = 0.445
     need = sum(0.034 if r[3] == "h" else 0.0315 for r in rows)
     sc = min(1.0, (yy - 0.065) / need)            # squeeze if many rows
@@ -965,6 +972,48 @@ def save_pngs(contexts, outdir):
     print(f"Saved {png_path}")
 
 
+def export_json(contexts, outdir):
+    """data.json for the interactive web page (docs/index.html)."""
+    def arr(a):
+        return [None if (v is None or not np.isfinite(v)) else round(float(v), 3)
+                for v in a]
+
+    out = dict(updated=f"{datetime.now():%d %b %Y %H:%M}", datasets=[])
+    for c in contexts:
+        ds, cy = c["ds"], c["cy"]
+        rows = [dict(label=l, value=v, sub=sb,
+                     color=None if st in (None, "h") else st, header=st == "h")
+                for l, v, sb, st in record_rows(c)]
+        item = dict(
+            key=ds["key"], name=ds["name"], title=ds["title"], sub=ds["sub"],
+            source=c.get("source", "Climate Reanalyzer"),
+            ref_kind=ds["ref"], ref_label=ds["ref_label"],
+            pi_est=ds.get("pi_est"),
+            cy=cy, last=c["last"], day=f"{c['day']:%a %d %b %Y}",
+            day_prelim=bool(c["is_prelim"][c["last"]]),
+            value=round(float(c["cur"][c["last"]]), 2),
+            gap=round(float(c["gap"]), 2), gap_color=level_color(ds, c["gap"]),
+            state=state_text(c),
+            first_prelim=(f"{c['first_prelim']:%d %b}" if c["first_prelim"] else None),
+            highlight={str(y): col for y, col in HIGHLIGHT.items()
+                       if y in c["years"] and y != cy},
+            years={str(y): arr(v) for y, v in c["years"].items() if y != cy},
+            cur_final=arr(c["cur_final"]),
+            cur=arr(c["cur"]),
+            is_prelim=[bool(b) for b in c["is_prelim"]],
+            clim=arr(c["clim"]), ref=arr(c["ref"]),
+            thresholds=[dict(off=o, label=l, color=col)
+                        for o, l, col in ds["thresholds"]],
+            rel=arr(c["rel"][cy]) if c.get("rel") is not None else None,
+            rows=rows,
+        )
+        out["datasets"].append(item)
+    path = os.path.join(outdir, "data.json")
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(out, f, separators=(",", ":"))
+    print(f"Saved {path}")
+
+
 def load_all(args):
     """args may contain local JSON paths: first one is used for air (legacy)."""
     contexts = []
@@ -1011,7 +1060,9 @@ if __name__ == "__main__":
         i = args.index("--daily")
         outdir = args[i + 1] if i + 1 < len(args) else SCRIPT_DIR
         os.makedirs(outdir, exist_ok=True)
-        save_pngs(load_all(args[:i] + args[i + 2:]), outdir)
+        contexts = load_all(args[:i] + args[i + 2:])
+        save_pngs(contexts, outdir)
+        export_json(contexts, outdir)
         print(f"Done {datetime.now():%Y-%m-%d %H:%M}")
     else:
         contexts = load_all(args)
