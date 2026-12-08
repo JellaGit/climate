@@ -3,6 +3,7 @@ name: Daily climate overview
 on:
   schedule:
     - cron: "17 6 * * *"     # every day ~07:17 Amsterdam (winter time)
+    - cron: "30 9 * * *"     # ~10:30 Amsterdam (winter)
     - cron: "17 16 * * *"    # and ~17:17, to pick up data published later
   workflow_dispatch:          # "Run workflow" button for a manual run
 
