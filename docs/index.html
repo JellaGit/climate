@@ -17,6 +17,7 @@
   nav a { flex: 1; text-align: center; padding: 8px 0; border-radius: 8px; background: #f2f2f2;
           color: #111; text-decoration: none; font-size: 15px; font-weight: 600; }
   nav a.active { background: #111; color: #fff; }
+  @media (max-width: 480px) { nav { gap: 4px; padding: 6px; } nav a { font-size: 13px; padding: 8px 0; } }
   main { max-width: 1500px; margin: 0 auto; }
   section { scroll-margin-top: 58px; padding: 16px 14px 22px; border-bottom: 1px solid var(--line); }
   .head h2 { margin: 0; font-size: 20px; }
@@ -35,6 +36,12 @@
   #status { max-width: 1500px; margin: 0 auto; padding: 5px 14px 0; font-size: 11.5px;
             color: var(--grey); text-align: right; }
   #status .dot { font-size: 10px; margin-right: 3px; }
+  .note { background: #f6f8fa; border-left: 3px solid #1d70b8; padding: 10px 12px; font-size: 13px;
+          line-height: 1.45; margin-top: 14px; border-radius: 4px; }
+  .note b { color: #111; }
+  .chart2 { width: 100%; height: 48vw; min-height: 280px; max-height: 400px; }
+  .sub2 { font-size: 15px; font-weight: 700; margin: 18px 0 2px; }
+  @media (min-width: 900px) { .chart2 { height: 380px; } }
   footer { max-width: 1500px; margin: 10px auto 30px; padding: 0 14px; font-size: 12.5px; color: var(--grey); }
   footer a { color: #1d70b8; }
   /* Wide screens: headline left, records right of the chart */
@@ -56,8 +63,8 @@
 <script>
 const MONTHS_L = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 const MONTH_STARTS = [0,31,59,90,120,151,181,212,243,273,304,334];
-const ICON = {air: "🌍", sst: "🌊", nino: "🔥"};
-const NL = {air: "Lucht", sst: "Zee", nino: "El Niño"};
+const ICON = {air: "🌍", sst: "🌊", nino: "🔥", amoc: "🌀"};
+const NL = {air: "Lucht", sst: "Zee", nino: "El Niño", amoc: "AMOC"};
 const isWide = () => window.matchMedia("(min-width: 900px)").matches;
 const f2 = v => (v >= 0 ? "+" : "−") + Math.abs(v).toFixed(2);
 
@@ -162,10 +169,78 @@ function statusLine(data) {
          (data.trigger ? ` · ${data.trigger}` : "");
 }
 
+function amocHTML(a) {
+  const ix = a.index, rp = a.rapid;
+  const col = ix ? (ix.now < 0 ? "#1d70b8" : "#111") : "#111";
+  return `
+    <section id="amoc">
+      <div class="head">
+        <div><h2>AMOC – Atlantic overturning circulation</h2>
+             <div class="sub">${ix ? `Latest: ${ix.latest} · ` : ""}SST fingerprint (Caesar et al. 2018) · NOAA ERSST v5 · monthly</div></div>
+        ${ix ? `<div><div class="big" style="color:${col}">${f2(ix.now)} °C</div>
+             <div class="state">subpolar Atlantic minus global SST, vs 1870–1899 · 12-month mean</div></div>` : ""}
+      </div>
+      <div class="body">
+        <div>${ix ? `<div class="chart" id="chart-amoc"></div>
+             <div class="hint">Lager = koudere 'cold blob' ten opzichte van de rest van de oceaan = aanwijzing voor een zwakkere AMOC · hover voor de maandwaarde</div>`
+             : `<p>De SST-index kon deze keer niet worden berekend.</p>`}</div>
+        <div class="records">${ix ? recordsHTML(ix) : ""}${rp ? recordsHTML(rp) : ""}</div>
+      </div>
+      <div class="sub2">Gemeten sterkte bij 26°N (RAPID-array)</div>
+      ${rp ? `<div class="chart2" id="chart-rapid"></div>
+              <div class="hint">Maandgemiddelden in Sverdrup (1 Sv = 1 miljoen m³ water per seconde) · vaste dataset, wordt bijgewerkt als RAPID een nieuwe versie publiceert</div>`
+           : `<p class="hint">Nog geen RAPID-bestand: upload <b>moc_transports.nc</b> (van rapid.ac.uk → Data Download) in de hoofdmap van je repository.</p>`}
+      <div class="note"><b>Let op:</b> de AMOC wordt niet dagelijks gemeten. De bovenste grafiek is een
+        <b>indirecte schatting</b> op basis van zeetemperatuur (het temperatuurverschil tussen het gebied
+        41–60°N / 20–55°W en de hele oceaan). Die methode is wetenschappelijk omstreden en het signaal is in
+        de winter betrouwbaarder dan in de zomer. De onderste grafiek is een <b>directe meting</b>, maar loopt
+        jaren achter.</div>
+    </section>`;
+}
+
+function amocCharts(a) {
+  const wide = isWide();
+  const base = {margin: {l: 48, r: 10, t: 8, b: 30}, hovermode: "closest",
+    hoverlabel: {bgcolor: "#fff", bordercolor: "#111", font: {color: "#111"}},
+    xaxis: {type: "date", gridcolor: "#eee", fixedrange: !wide},
+    legend: {orientation: "h", x: 0, y: -0.12, yanchor: "top", font: {size: wide ? 12 : 10.5}},
+    plot_bgcolor: "#fff", paper_bgcolor: "#fff"};
+  const cfg = {responsive: true, displaylogo: false, displayModeBar: wide, showTips: false,
+               modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d", "toggleSpikelines"]};
+  const lbl = s => new Date(s).toLocaleString("nl-NL", {month: "short", year: "numeric"});
+  if (a.index) {
+    const ix = a.index;
+    Plotly.newPlot("chart-amoc", [
+      {x: ix.months, y: ix.index, mode: "lines", name: "Monthly", line: {color: "#b8c4d6", width: 0.8},
+       hovertext: ix.months.map((m, i) => `<b>${lbl(m)}</b><br>Index: ${ix.index[i] === null ? "–" : f2(ix.index[i])} °C` +
+         (ix.run12[i] === null ? "" : `<br>12-month mean: ${f2(ix.run12[i])} °C`)),
+       hovertemplate: "%{hovertext}<extra></extra>"},
+      {x: ix.months, y: ix.run12, mode: "lines", name: "12-month mean", line: {color: "#1d70b8", width: 2.4},
+       hoverinfo: "skip"},
+      {x: [ix.trend.x0, ix.trend.x1], y: [ix.trend.y0, ix.trend.y1], mode: "lines", name: "Trend since 1870",
+       line: {color: "#c1121f", width: 1.5, dash: "dash"}, hoverinfo: "skip"},
+    ], Object.assign({}, base, {yaxis: {title: {text: "°C", standoff: 4}, gridcolor: "#eee",
+       zeroline: true, zerolinecolor: "#999", fixedrange: !wide}}), cfg);
+  }
+  if (a.rapid) {
+    const rp = a.rapid;
+    Plotly.newPlot("chart-rapid", [
+      {x: rp.months, y: rp.sv, mode: "lines", name: "Monthly", line: {color: "#b8c4d6", width: 1},
+       hovertext: rp.months.map((m, i) => `<b>${lbl(m)}</b><br>AMOC: ${rp.sv[i].toFixed(1)} Sv` +
+         (rp.run12[i] === null ? "" : `<br>12-month mean: ${rp.run12[i].toFixed(1)} Sv`)),
+       hovertemplate: "%{hovertext}<extra></extra>"},
+      {x: rp.months, y: rp.run12, mode: "lines", name: "12-month mean", line: {color: "#0b3d91", width: 2.4},
+       hoverinfo: "skip"},
+    ], Object.assign({}, base, {yaxis: {title: {text: "Sv", standoff: 4}, gridcolor: "#eee",
+       fixedrange: !wide}}), cfg);
+  }
+}
+
 function render(data) {
   document.getElementById("status").innerHTML = statusLine(data);
-  document.getElementById("nav").innerHTML = data.datasets.map(d =>
-    `<a href="#${d.key}" data-k="${d.key}">${ICON[d.key] || ""} ${NL[d.key] || d.name}</a>`).join("");
+  const keys = data.datasets.map(d => d.key).concat(data.amoc ? ["amoc"] : []);
+  document.getElementById("nav").innerHTML = keys.map(k =>
+    `<a href="#${k}" data-k="${k}">${ICON[k] || ""} ${NL[k] || k}</a>`).join("");
   document.getElementById("main").innerHTML = data.datasets.map(d => `
     <section id="${d.key}">
       <div class="head">
@@ -177,12 +252,14 @@ function render(data) {
              <div class="hint">Hover / tik op de grafiek voor de waarden van ${d.cy} · klik in de legenda om lijnen aan/uit te zetten (dubbelklik = alleen die lijn)${isWide() ? " · sleep om in te zoomen, dubbelklik om terug te gaan" : ""}</div></div>
         <div class="records">${recordsHTML(d)}</div>
       </div>
-    </section>`).join("");
+    </section>`).join("") + (data.amoc ? amocHTML(data.amoc) : "");
+  if (data.amoc) amocCharts(data.amoc);
   data.datasets.forEach(d => Plotly.newPlot(`chart-${d.key}`, traces(d), layout(d),
     {responsive: true, displaylogo: false, displayModeBar: isWide(), showTips: false,
      modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d", "toggleSpikelines"]}));
   document.getElementById("foot").innerHTML =
-    `Bijgewerkt: ${data.updated} · Lucht: ${data.datasets[0].source} · Zee & El Niño: Climate Reanalyzer (NOAA OISST)<br>` +
+    `Bijgewerkt: ${data.updated} · Lucht: ${data.datasets[0].source} · Zee & El Niño: Climate Reanalyzer (NOAA OISST)` +
+    (data.amoc ? ` · AMOC: NOAA ERSST v5, RAPID-AMOC 26°N` : "") + `<br>` +
     `<a href="climate_overview_mobile.pdf">PDF</a> · Afbeeldingen: ` +
     data.datasets.map(d => `<a href="climate_${d.key}_desktop.png">${NL[d.key] || d.name}</a>`).join(", ");
 
@@ -198,6 +275,7 @@ function render(data) {
   window.addEventListener("resize", () => {
     if (isWide() === wasWide) return;
     wasWide = isWide();
+    if (data.amoc) amocCharts(data.amoc);
     data.datasets.forEach(d => {
       Plotly.relayout(`chart-${d.key}`, layout(d));
       Plotly.react(`chart-${d.key}`, document.getElementById(`chart-${d.key}`).data, layout(d),
