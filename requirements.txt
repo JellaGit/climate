@@ -2,3 +2,4 @@ requests
 matplotlib
 numpy
 tzdata
+netCDF4

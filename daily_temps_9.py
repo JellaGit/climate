@@ -981,6 +981,192 @@ def save_pngs(contexts, outdir):
     print(f"Saved {png_path}")
 
 
+# ---------------------------------------------------------------------------
+# AMOC tab: SST fingerprint index (monthly) + RAPID 26°N measurements
+# ---------------------------------------------------------------------------
+ERSST_URL = "https://downloads.psl.noaa.gov/Datasets/noaa.ersst.v5/sst.mnmean.nc"
+# Caesar et al. (2018)-type index: subpolar gyre SST minus global mean SST.
+# Box 41-60°N, 20-55°W as used in follow-up work (Menary et al. 2020).
+SPG_LAT, SPG_LON = (41.0, 60.0), (-55.0, -20.0)
+AMOC_BASE = (1870, 1899)          # anomalies relative to this period
+
+
+def _download(url, fname, max_age_days=3):
+    """Download once, reuse a recent local copy; returns a path or None."""
+    import time
+    path = os.path.join(SCRIPT_DIR, fname)
+    if os.path.exists(path) and time.time() - os.path.getmtime(path) < max_age_days * 86400:
+        return path
+    try:
+        import requests
+        with requests.get(url, headers={"User-Agent": "Mozilla/5.0"},
+                          timeout=300, stream=True) as r:
+            r.raise_for_status()
+            tmp = path + ".part"
+            with open(tmp, "wb") as f:
+                for chunk in r.iter_content(1 << 20):
+                    f.write(chunk)
+        os.replace(tmp, path)
+        return path
+    except Exception as e:
+        print(f"[AMOC] download failed ({e})")
+        return path if os.path.exists(path) else None
+
+
+def _nc_dates(tvar):
+    """'days/hours since YYYY-M-D ...' -> list of date objects."""
+    m = re.match(r"\s*(days|hours)\s+since\s+(\d{1,4})-(\d{1,2})-(\d{1,2})",
+                 getattr(tvar, "units", ""))
+    if not m:
+        raise ValueError(f"unknown time units: {getattr(tvar, 'units', '')}")
+    unit, y, mo, d = m.group(1), *map(int, m.groups()[1:])
+    base = datetime(y, mo, d)
+    k = 1.0 if unit == "days" else 1 / 24
+    return [(base + timedelta(days=float(v) * k)).date() for v in np.asarray(tvar[:])]
+
+
+def _running(a, n=12):
+    out = np.full(len(a), np.nan)
+    for i in range(n - 1, len(a)):
+        w = a[i - n + 1:i + 1]
+        if np.all(np.isfinite(w)):
+            out[i] = w.mean()
+    return out
+
+
+def amoc_index():
+    try:
+        import netCDF4
+    except ImportError:
+        print("[AMOC] package netCDF4 missing (pip install netCDF4)")
+        return None
+    path = _download(ERSST_URL, "ersst_v5_sst.mnmean.nc")
+    if not path:
+        return None
+    with netCDF4.Dataset(path) as nc:
+        nc.set_auto_mask(True)
+        lat = np.asarray(nc.variables["lat"][:], dtype=float)
+        lon = np.asarray(nc.variables["lon"][:], dtype=float)
+        dates = _nc_dates(nc.variables["time"])
+        sst = np.ma.filled(nc.variables["sst"][:].astype(np.float32), np.nan)
+    sst[np.abs(sst) > 100] = np.nan
+    lon180 = (lon + 180) % 360 - 180
+    w = np.repeat(np.cos(np.deg2rad(lat))[:, None], len(lon), axis=1).astype(np.float32)
+    spg = ((lat >= SPG_LAT[0]) & (lat <= SPG_LAT[1]))[:, None] & \
+          ((lon180 >= SPG_LON[0]) & (lon180 <= SPG_LON[1]))[None, :]
+
+    def wmean(mask):
+        ww = np.where(mask, w, 0)[None]
+        valid = np.isfinite(sst)
+        num = np.nansum(np.where(valid, sst, 0) * ww, axis=(1, 2))
+        den = np.sum(np.where(valid, ww, 0), axis=(1, 2))
+        return np.where(den > 0, num / np.maximum(den, 1e-9), np.nan)
+
+    raw = wmean(spg) - wmean(np.ones_like(spg))
+    months = np.array([d.month for d in dates])
+    yrs = np.array([d.year for d in dates])
+    base = (yrs >= AMOC_BASE[0]) & (yrs <= AMOC_BASE[1])
+    clim = np.array([np.nanmean(raw[base & (months == m)]) for m in range(1, 13)])
+    idx = raw - clim[months - 1]
+    keep = yrs >= AMOC_BASE[0]
+    idx, dates, yrs = idx[keep], [d for d, k in zip(dates, keep) if k], yrs[keep]
+    run12 = _running(idx)
+
+    full = [y for y in sorted(set(yrs)) if (yrs == y).sum() == 12]
+    ann = np.array([np.nanmean(idx[yrs == y]) for y in full])
+    slope, icpt = np.polyfit(full, ann, 1)
+    last = len(idx) - 1
+    i_min12 = int(np.nanargmin(run12))
+    rows = [("INDEX (vs 1870–1899)", None, None, "h"),
+            ("Now (12-month mean)", f"{run12[last]:+.2f} °C",
+             f"through {dates[last]:%b %Y}", BLUE if run12[last] < 0 else None),
+            ("Latest month", f"{idx[last]:+.2f} °C", f"{dates[last]:%b %Y}", None),
+            ("Trend since 1870", f"{slope * 100:+.2f} °C",
+             "per century (annual means)", BLUE if slope < 0 else None),
+            ("Lowest year", f"{ann.min():+.2f} °C", str(full[int(ann.argmin())]),
+             BLUE),
+            ("Lowest 12-month mean", f"{run12[i_min12]:+.2f} °C",
+             f"through {dates[i_min12]:%b %Y}", BLUE)]
+    print(f"[AMOC] index to {dates[last]:%b %Y}, trend {slope * 100:+.2f} °C/century")
+    return dict(
+        months=[f"{d:%Y-%m}-15" for d in dates],
+        index=[None if not np.isfinite(v) else round(float(v), 3) for v in idx],
+        run12=[None if not np.isfinite(v) else round(float(v), 3) for v in run12],
+        trend=dict(x0=f"{full[0]}-07-01", x1=f"{full[-1]}-07-01",
+                   y0=round(float(slope * full[0] + icpt), 3),
+                   y1=round(float(slope * full[-1] + icpt), 3)),
+        latest=f"{dates[last]:%b %Y}", now=round(float(run12[last]), 2),
+        rows=[dict(label=l, value=v, sub=s, color=None if c in (None, "h") else c,
+                   header=c == "h") for l, v, s, c in rows])
+
+
+def rapid_series():
+    """RAPID 26°N AMOC strength (Sv) from moc_transports*.nc next to the script."""
+    import glob
+    files = sorted(glob.glob(os.path.join(SCRIPT_DIR, "moc_transports*.nc")))
+    if not files:
+        print("[AMOC] no RAPID file (moc_transports.nc) found - section shows a note")
+        return None
+    try:
+        import netCDF4
+        with netCDF4.Dataset(files[-1]) as nc:
+            names = list(nc.variables)
+            var = next((n for n in names if n.lower() == "moc_mar_hc10"), None) or \
+                next((n for n in names if n.lower().startswith("moc")), None)
+            tname = next(n for n in names if n.lower() == "time")
+            vals = np.ma.filled(nc.variables[var][:].astype(float), np.nan).ravel()
+            dates = _nc_dates(nc.variables[tname])
+    except Exception as e:
+        print(f"[AMOC] could not read RAPID file ({e})")
+        return None
+    monthly = {}
+    for d, v in zip(dates, vals):
+        if np.isfinite(v):
+            monthly.setdefault((d.year, d.month), []).append(v)
+    keys = sorted(monthly)
+    mv = np.array([np.mean(monthly[k]) for k in keys])
+    run12 = _running(mv)
+    first5 = mv[:60].mean()
+    last5 = mv[-60:].mean()
+    i_min = int(mv.argmin())
+    rows = [("MEASURED AT 26°N (RAPID)", None, None, "h"),
+            ("First 5 years", f"{first5:.1f} Sv",
+             f"{keys[0][1]:02d}/{keys[0][0]} – {keys[min(59, len(keys)-1)][1]:02d}/"
+             f"{keys[min(59, len(keys)-1)][0]}", None),
+            ("Last 5 years", f"{last5:.1f} Sv",
+             f"{keys[-60][1]:02d}/{keys[-60][0]} – {keys[-1][1]:02d}/{keys[-1][0]}",
+             BLUE if last5 < first5 else None),
+            ("Change", f"{last5 - first5:+.1f} Sv",
+             f"{(last5 - first5) / first5 * 100:+.0f} %", BLUE if last5 < first5 else None),
+            ("Lowest month", f"{mv[i_min]:.1f} Sv",
+             f"{keys[i_min][1]:02d}/{keys[i_min][0]}", None),
+            ("Data through", f"{date(*keys[-1], 1):%b %Y}", os.path.basename(files[-1]),
+             None)]
+    print(f"[AMOC] RAPID {var} to {keys[-1][1]:02d}/{keys[-1][0]}")
+    return dict(
+        months=[f"{y}-{m:02d}-15" for y, m in keys],
+        sv=[round(float(v), 2) for v in mv],
+        run12=[None if not np.isfinite(v) else round(float(v), 2) for v in run12],
+        rows=[dict(label=l, value=v, sub=s, color=None if c in (None, "h") else c,
+                   header=c == "h") for l, v, s, c in rows])
+
+
+def amoc_block():
+    try:
+        idx = amoc_index()
+    except Exception as e:
+        print(f"[AMOC] index failed ({e})")
+        idx = None
+    try:
+        rap = rapid_series()
+    except Exception as e:
+        print(f"[AMOC] RAPID failed ({e})")
+        rap = None
+    if not idx and not rap:
+        return None
+    return dict(index=idx, rapid=rap)
+
+
 def export_json(contexts, outdir):
     """data.json for the interactive web page (docs/index.html)."""
     def arr(a):
@@ -1021,6 +1207,7 @@ def export_json(contexts, outdir):
             rows=rows,
         )
         out["datasets"].append(item)
+    out["amoc"] = amoc_block()
     path = os.path.join(outdir, "data.json")
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, separators=(",", ":"))
