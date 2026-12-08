@@ -36,6 +36,14 @@
   #status { max-width: 1500px; margin: 0 auto; padding: 5px 14px 0; font-size: 11.5px;
             color: var(--grey); text-align: right; }
   #status .dot { font-size: 10px; margin-right: 3px; }
+  .map { width: 100%; height: 210px; margin-bottom: 4px; }
+  .maplbl { font-size: 11.5px; color: var(--grey); margin-bottom: 6px; line-height: 1.4; }
+  .maplbl i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px -1px 0; }
+  .crmap { position: relative; width: 100%; margin-bottom: 4px; display: none; }
+  .crmap img { display: block; width: 100%; height: auto; }
+  .crmap img.ov { position: absolute; left: 0; top: 0; }
+  .crcap { font-size: 11px; color: var(--grey); margin-bottom: 8px; line-height: 1.4; }
+  .crcap a { color: #1d70b8; }
   .note { background: #f6f8fa; border-left: 3px solid #1d70b8; padding: 10px 12px; font-size: 13px;
           line-height: 1.45; margin-top: 14px; border-radius: 4px; }
   .note b { color: #111; }
@@ -169,6 +177,98 @@ function statusLine(data) {
          (data.trigger ? ` · ${data.trigger}` : "");
 }
 
+// Ocean areas behind each chart (drawn on a small world map)
+const REGIONS = {
+  sst: {center: {lon: 0, lat: 0}, scale: 1, regions: [
+    {name: "60°S–60°N (gemeten gebied)", lat: [-60, 60], lon: [-180, 180], color: "#e76f51", band: true}]},
+  nino: {center: {lon: -150, lat: 0}, scale: 1, regions: [
+    {name: "Tropen 20°S–20°N (relatieve index)", lat: [-20, 20], lon: [-180, 180], color: "#2d6a4f", band: true},
+    {name: "Niño 3.4: 5°N–5°S, 170°W–120°W", lat: [-5, 5], lon: [-170, -120], color: "#c1121f"}]},
+  amoc: {center: {lon: -40, lat: 38}, scale: 2.3, regions: [
+    {name: "'Cold blob' / subpolaire gyre: 41–60°N, 20–55°W (SST-index)", lat: [41, 60], lon: [-55, -20], color: "#1d70b8"},
+    {name: "RAPID-meetlijn 26,5°N (Bahama's – Canarische Eilanden)", line: true, lat: [26.5, 26.5], lon: [-77, -14], color: "#0b3d91"}]},
+};
+
+function boxTrace(r) {
+  if (r.line) {
+    const lon = [], lat = [];
+    for (let x = r.lon[0]; x <= r.lon[1]; x += 1) { lon.push(x); lat.push(r.lat[0]); }
+    return [{type: "scattergeo", mode: "lines+markers", lon, lat, name: r.name, hoverinfo: "name",
+             line: {color: r.color, width: 3}, marker: {size: lon.map((_, i) => i % 9 === 0 ? 6 : 0), color: r.color}}];
+  }
+  // a band all around the globe is drawn as two halves (avoids the map seam)
+  const parts = r.band ? [[r.lon[0], 0], [0, r.lon[1]]] : [r.lon];
+  return parts.map(([w, e]) => {
+    const lon = [], lat = [], st = 1;
+    // clockwise ring, otherwise the map fills everything *outside* the box
+    for (let y = r.lat[0]; y <= r.lat[1]; y += st) { lon.push(w); lat.push(y); }
+    for (let x = w; x <= e; x += st) { lon.push(x); lat.push(r.lat[1]); }
+    for (let y = r.lat[1]; y >= r.lat[0]; y -= st) { lon.push(e); lat.push(y); }
+    for (let x = e; x >= w; x -= st) { lon.push(x); lat.push(r.lat[0]); }
+    return {type: "scattergeo", mode: "lines", lon, lat, fill: "toself", name: r.name, hoverinfo: "name",
+            fillcolor: r.color + (r.band ? "2e" : "88"), line: {color: r.color, width: r.band ? 0 : 2}};
+  });
+}
+
+function regionMap(key) {
+  const R = REGIONS[key];
+  if (!R || !document.getElementById(`map-${key}`)) return;
+  Plotly.newPlot(`map-${key}`, R.regions.flatMap(boxTrace), {
+    margin: {l: 0, r: 0, t: 0, b: 0}, showlegend: false, paper_bgcolor: "#fff",
+    geo: {projection: {type: "natural earth", scale: R.scale, rotation: {lon: R.center.lon}},
+          center: R.center, showland: true, landcolor: "#d9d9d9", showocean: true, oceancolor: "#eef3f8",
+          showcountries: false, coastlinecolor: "#999", coastlinewidth: 0.5, showframe: false,
+          lataxis: {showgrid: false}, lonaxis: {showgrid: false}},
+  }, {displayModeBar: false, responsive: true, staticPlot: false, scrollZoom: false});
+}
+
+// Daily SST map straight from Climate Reanalyzer (+ their Niño 3.4 box overlay).
+// File name: .../{year}/sst_world-wt3_{year}_d{day-of-year}.png  -> works across New Year.
+const CR_MAPS = {
+  nino: {overlay: "https://climatereanalyzer.org/clim/sst_daily/domain_overlays/world-wt3_nino3.4_mask.png",
+         page: "https://climatereanalyzer.org/clim/sst_daily/?dm_id=nino3.4"},
+};
+function crUrl(d) {
+  const y = d.getUTCFullYear();
+  const doy = Math.floor((d - Date.UTC(y, 0, 1)) / 864e5) + 1;
+  return `https://climatereanalyzer.org/clim/sst_daily/maps/sst/world-wt3/${y}/` +
+         `sst_world-wt3_${y}_d${String(doy).padStart(3, "0")}.png`;
+}
+function loadCrMap(key) {
+  const box = document.getElementById(`cr-${key}`);
+  if (!box) return;
+  const img = box.querySelector("img.base"), cap = document.getElementById(`crcap-${key}`);
+  const today = new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate()));
+  let back = 0;
+  const tryDay = () => {
+    const d = new Date(today - back * 864e5);
+    img.onload = () => {
+      box.style.display = "block";
+      document.getElementById(`map-${key}`)?.remove();      // our own map not needed
+      document.getElementById(`maplbl-${key}`)?.remove();
+      const lbl = d.toLocaleDateString("nl-NL", {timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric"});
+      cap.innerHTML = `NOAA OISST v2.1 zeetemperatuur (°C) · ${lbl}${back <= 14 ? " (voorlopig)" : ""} · ` +
+        `Image: <a href="${CR_MAPS[key].page}" target="_blank" rel="noopener">ClimateReanalyzer.org</a>, ` +
+        `Climate Change Institute, University of Maine`;
+      cap.style.display = "block";
+    };
+    img.onerror = () => { if (++back <= 10) tryDay(); };   // not published yet -> day before
+    img.src = crUrl(d);
+  };
+  tryDay();
+}
+
+function mapHTML(key) {
+  const R = REGIONS[key];
+  const cr = CR_MAPS[key] ? `<a class="crmap" id="cr-${key}" href="${CR_MAPS[key].page}" target="_blank" rel="noopener">
+      <img class="base" alt="Zeetemperatuur-kaart"><img class="ov" src="${CR_MAPS[key].overlay}" alt=""></a>
+      <div class="crcap" id="crcap-${key}" style="display:none"></div>` : "";
+  if (!R) return cr;
+  return cr +
+  `<div class="map" id="map-${key}"></div><div class="maplbl" id="maplbl-${key}">` +
+    R.regions.map(r => `<i style="background:${r.color}"></i>${r.name}`).join("<br>") + `</div>`;
+}
+
 function amocHTML(a) {
   const ix = a.index, rp = a.rapid;
   const col = ix ? (ix.now < 0 ? "#1d70b8" : "#111") : "#111";
@@ -184,7 +284,7 @@ function amocHTML(a) {
         <div>${ix ? `<div class="chart" id="chart-amoc"></div>
              <div class="hint">Lager = koudere 'cold blob' ten opzichte van de rest van de oceaan = aanwijzing voor een zwakkere AMOC · hover voor de maandwaarde</div>`
              : `<p>De SST-index kon deze keer niet worden berekend.</p>`}</div>
-        <div class="records">${ix ? recordsHTML(ix) : ""}${rp ? recordsHTML(rp) : ""}</div>
+        <div class="records">${mapHTML("amoc")}${ix ? recordsHTML(ix) : ""}${rp ? recordsHTML(rp) : ""}</div>
       </div>
       <div class="sub2">Gemeten sterkte bij 26°N (RAPID-array)</div>
       ${rp ? `<div class="chart2" id="chart-rapid"></div>
@@ -250,10 +350,12 @@ function render(data) {
       <div class="body">
         <div><div class="chart" id="chart-${d.key}"></div>
              <div class="hint">Hover / tik op de grafiek voor de waarden van ${d.cy} · klik in de legenda om lijnen aan/uit te zetten (dubbelklik = alleen die lijn)${isWide() ? " · sleep om in te zoomen, dubbelklik om terug te gaan" : ""}</div></div>
-        <div class="records">${recordsHTML(d)}</div>
+        <div class="records">${mapHTML(d.key)}${recordsHTML(d)}</div>
       </div>
     </section>`).join("") + (data.amoc ? amocHTML(data.amoc) : "");
   if (data.amoc) amocCharts(data.amoc);
+  Object.keys(REGIONS).forEach(regionMap);
+  Object.keys(CR_MAPS).forEach(loadCrMap);
   data.datasets.forEach(d => Plotly.newPlot(`chart-${d.key}`, traces(d), layout(d),
     {responsive: true, displaylogo: false, displayModeBar: isWide(), showTips: false,
      modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d", "toggleSpikelines"]}));
