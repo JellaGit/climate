@@ -32,6 +32,9 @@
   .row .v { font-weight: 700; text-align: right; white-space: nowrap; }
   .row .s { display: block; font-size: 11.5px; color: var(--grey); font-weight: 400; }
   .hint { font-size: 12px; color: var(--grey); margin-top: 2px; }
+  #status { max-width: 1500px; margin: 0 auto; padding: 5px 14px 0; font-size: 11.5px;
+            color: var(--grey); text-align: right; }
+  #status .dot { font-size: 10px; margin-right: 3px; }
   footer { max-width: 1500px; margin: 10px auto 30px; padding: 0 14px; font-size: 12.5px; color: var(--grey); }
   footer a { color: #1d70b8; }
   /* Wide screens: headline left, records right of the chart */
@@ -47,6 +50,7 @@
 </head>
 <body>
 <nav id="nav"></nav>
+<div id="status"></div>
 <main id="main"><p style="padding:20px">Laden…</p></main>
 <footer id="foot"></footer>
 <script>
@@ -146,7 +150,20 @@ function recordsHTML(d) {
   return h;
 }
 
+function statusLine(data) {
+  if (!data.updated_iso) return `Bijgewerkt: ${data.updated}`;
+  const t = new Date(data.updated_iso), h = (Date.now() - t) / 36e5;
+  const ago = h < 1 ? `${Math.max(1, Math.round(h * 60))} min geleden`
+            : h < 48 ? `${Math.round(h)} u geleden` : `${Math.round(h / 24)} dagen geleden`;
+  const col = h < 14 ? "#2a9d8f" : h < 36 ? "#e76f51" : "#c1121f";
+  const when = t.toLocaleString("nl-NL", {timeZone: "Europe/Amsterdam", weekday: "short",
+                 day: "numeric", month: "short", hour: "2-digit", minute: "2-digit"});
+  return `<span class="dot" style="color:${col}">●</span>Bijgewerkt ${ago} · ${when}` +
+         (data.trigger ? ` · ${data.trigger}` : "");
+}
+
 function render(data) {
+  document.getElementById("status").innerHTML = statusLine(data);
   document.getElementById("nav").innerHTML = data.datasets.map(d =>
     `<a href="#${d.key}" data-k="${d.key}">${ICON[d.key] || ""} ${NL[d.key] || d.name}</a>`).join("");
   document.getElementById("main").innerHTML = data.datasets.map(d => `
