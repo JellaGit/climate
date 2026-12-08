@@ -80,6 +80,15 @@ DATASETS = [
 ]
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))  # PNGs are saved here
+
+
+def now_local():
+    """Current time in Amsterdam, also on GitHub's servers (which run on UTC)."""
+    try:
+        from zoneinfo import ZoneInfo
+        return datetime.now(ZoneInfo("Europe/Amsterdam"))
+    except Exception:                 # no time-zone data: use the computer's clock
+        return datetime.now().astimezone()
 MOBILE_ASPECT = 0.85       # window width/height below this -> phone layout
 MOBILE_SIZE = (3.9, 8.45)  # inches, iPhone aspect ratio (saved PNG 1170x2535)
 RED, ORANGE, BLUE, GREY, DARK, TEAL = ("#c1121f", "#e76f51", "#1d70b8",
@@ -617,7 +626,7 @@ def footer(fig, c, mobile, fs=1.0):
         note = "\n".join(textwrap.wrap(note.replace(" · ", "; "), 82))
     fig.text(0.06 if mobile else 0.01, 0.012,
              f"Data: {src} via {via}" + sep
-             + note + sep + f"Updated {datetime.now():%d %b %Y %H:%M}",
+             + note + sep + f"Updated {now_local():%d %b %Y %H:%M}",
              fontsize=(5.5 if mobile else 8) * fs, color=GREY)
 
 
@@ -978,7 +987,11 @@ def export_json(contexts, outdir):
         return [None if (v is None or not np.isfinite(v)) else round(float(v), 3)
                 for v in a]
 
-    out = dict(updated=f"{datetime.now():%d %b %Y %H:%M}", datasets=[])
+    now = now_local()
+    trigger = {"schedule": "automatisch", "workflow_dispatch": "handmatig"}.get(
+        os.environ.get("GITHUB_EVENT_NAME", ""), "lokaal")
+    out = dict(updated=f"{now:%d %b %Y %H:%M}", updated_iso=now.isoformat(),
+               trigger=trigger, datasets=[])
     for c in contexts:
         ds, cy = c["ds"], c["cy"]
         rows = [dict(label=l, value=v, sub=sb,
@@ -1063,7 +1076,7 @@ if __name__ == "__main__":
         contexts = load_all(args[:i] + args[i + 2:])
         save_pngs(contexts, outdir)
         export_json(contexts, outdir)
-        print(f"Done {datetime.now():%Y-%m-%d %H:%M}")
+        print(f"Done {now_local():%Y-%m-%d %H:%M}")
     else:
         contexts = load_all(args)
         save_pngs(contexts, SCRIPT_DIR)
