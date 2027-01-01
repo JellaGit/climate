@@ -49,7 +49,8 @@
   .note b { color: #111; }
   .chart2 { width: 100%; height: 48vw; min-height: 280px; max-height: 400px; }
   .sub2 { font-size: 15px; font-weight: 700; margin: 18px 0 2px; }
-  @media (min-width: 900px) { .chart2 { height: 380px; } }
+  .chart3 { width: 100%; height: 300px; }
+  @media (min-width: 900px) { .chart2 { height: 380px; } .chart3 { height: 340px; } }
   footer { max-width: 1500px; margin: 10px auto 30px; padding: 0 14px; font-size: 12.5px; color: var(--grey); }
   footer a { color: #1d70b8; }
   /* Wide screens: headline left, records right of the chart */
@@ -201,6 +202,34 @@ function yearChart(d) {
     shapes: (d.key === "air" ? [1.5, 2] : d.key === "sst" ? [0.25, 0.5] : d.key === "nino" ? [0.5, -0.5] : [])
       .map(y => ({type: "line", xref: "paper", x0: 0, x1: 1, y0: y, y1: y,
                   line: {color: levelColor(d.key, y), width: 1, dash: "dot"}})),
+    plot_bgcolor: "#fff", paper_bgcolor: "#fff"},
+    {responsive: true, displaylogo: false, displayModeBar: false, showTips: false});
+}
+
+// ---- Monthly averages: heatmap year x month ----
+function monthChart(d) {
+  const el = document.getElementById(`month-${d.key}`);
+  if (!el || !d.monthly) return;
+  const M = d.monthly, wide = isWide();
+  // transpose: rows = months (Jan on top), columns = years
+  const z = MONTHS_L.map((_, m) => M.years.map((_, k) => M.anom[k][m]));
+  const text = MONTHS_L.map((mn, m) => M.years.map((y, k) => M.anom[k][m] === null ? "" :
+    `<b>${mn} ${y}</b>${M.days[k][m] < 28 ? ` (${M.days[k][m]} dagen)` : ""}<br>` +
+    `Gemiddeld: ${M.mean[k][m].toFixed(2)} °C<br><b>vs ${refName(d)}: ${f2(M.anom[k][m])} °C</b>` +
+    (d.pi_est ? `<br>vs pre-industrial (est.): ${f2(M.anom[k][m] + d.pi_est)} °C` : "")));
+  const vals = z.flat().filter(v => v !== null);
+  const lim = Math.max(Math.abs(Math.min(...vals)), Math.abs(Math.max(...vals)));
+  Plotly.newPlot(el, [{
+    type: "heatmap", x: M.years, y: MONTHS_L, z, text, hovertemplate: "%{text}<extra></extra>",
+    colorscale: [[0, "#053061"], [0.25, "#4393c3"], [0.5, "#f7f7f7"], [0.75, "#f4a582"], [1, "#67001f"]],
+    zmin: -lim, zmax: lim, xgap: wide ? 1 : 0, ygap: 1,
+    colorbar: {title: {text: "°C", side: "top"}, thickness: wide ? 12 : 8, len: 0.9,
+               x: 1.01, tickfont: {size: wide ? 11 : 9}}}], {
+    margin: {l: wide ? 40 : 30, r: wide ? 50 : 38, t: 6, b: 28},
+    hoverlabel: {bgcolor: "#fff", bordercolor: "#111", font: {color: "#111"}},
+    xaxis: {fixedrange: !wide, tickfont: {size: wide ? 11 : 10}},
+    yaxis: {autorange: "reversed", fixedrange: true, tickfont: {size: wide ? 11 : 9},
+            ticktext: wide ? MONTHS_L : MONTHS_L.map(m => m[0]), tickvals: MONTHS_L},
     plot_bgcolor: "#fff", paper_bgcolor: "#fff"},
     {responsive: true, displaylogo: false, displayModeBar: false, showTips: false});
 }
@@ -405,11 +434,15 @@ function render(data) {
       ${d.annual && d.annual.length ? `<div class="sub2">Jaargemiddelden</div>
         <div class="chart2" id="year-${d.key}"></div>
         <div class="hint">Elke balk = gemiddelde van één kalenderjaar t.o.v. ${refName(d)} · lichte balk met rand = lopend jaar (nog niet compleet) · hover/tik voor details</div>` : ""}
+      ${d.monthly ? `<div class="sub2">Maandgemiddelden</div>
+        <div class="chart3" id="month-${d.key}"></div>
+        <div class="hint">Elk vakje = gemiddelde van één maand t.o.v. ${refName(d)} · rood = warmer, blauw = kouder · hover/tik voor details</div>` : ""}
     </section>`).join("") + (data.amoc ? amocHTML(data.amoc) : "");
   if (data.amoc) amocCharts(data.amoc);
   Object.keys(REGIONS).forEach(regionMap);
   Object.keys(CR_MAPS).forEach(loadCrMap);
   data.datasets.forEach(yearChart);
+  data.datasets.forEach(monthChart);
   data.datasets.forEach(d => Plotly.newPlot(`chart-${d.key}`, traces(d), layout(d),
     {responsive: true, displaylogo: false, displayModeBar: isWide(), showTips: false,
      modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d", "toggleSpikelines"]}));
@@ -433,6 +466,7 @@ function render(data) {
     wasWide = isWide();
     if (data.amoc) amocCharts(data.amoc);
     data.datasets.forEach(yearChart);
+    data.datasets.forEach(monthChart);
     data.datasets.forEach(d => {
       Plotly.relayout(`chart-${d.key}`, layout(d));
       Plotly.react(`chart-${d.key}`, document.getElementById(`chart-${d.key}`).data, layout(d),
