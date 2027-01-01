@@ -155,6 +155,56 @@ function layout(d) {
   };
 }
 
+// ---- Year averages ----
+function levelColor(key, v) {
+  if (key === "air") return v >= 2 ? "#c1121f" : v >= 1.5 ? "#e76f51" : "#8d99ae";
+  if (key === "sst") return v >= 0.5 ? "#c1121f" : v >= 0.25 ? "#e76f51" : "#8d99ae";
+  if (key === "nino") return v >= 1.5 ? "#c1121f" : v >= 0.5 ? "#e76f51" : v <= -0.5 ? "#1d70b8" : "#8d99ae";
+  return "#8d99ae";
+}
+function refName(d) { return d.ref_kind === "pi" ? "pre-industrial" : "1991–2020"; }
+
+function yearRowsHTML(d) {
+  const A = d.annual || [];
+  if (!A.length) return "";
+  const full = A.filter(a => a.complete);
+  const lastFull = full[full.length - 1];
+  const warm = full.reduce((m, a) => (a.anom > m.anom ? a : m), full[0]);
+  const cur = A[A.length - 1];
+  let h = `<h3>YEAR AVERAGES (vs ${refName(d)})</h3>`;
+  const row = (l, a, sub) => `<div class="row"><span>${l}</span><span class="v" style="color:${levelColor(d.key, a.anom)}">` +
+    `${f2(a.anom)} °C<span class="s">${sub}</span></span></div>`;
+  if (lastFull) h += row(`${lastFull.year}`, lastFull, `${lastFull.mean.toFixed(2)} °C gemiddeld`);
+  if (warm) h += row("Warmest year", warm, `${warm.year}`);
+  if (cur && !cur.complete) h += row(`${cur.year} so far`, cur, `${cur.days} dagen`);
+  return h;
+}
+
+function yearChart(d) {
+  const el = document.getElementById(`year-${d.key}`);
+  if (!el || !d.annual || !d.annual.length) return;
+  const A = d.annual, wide = isWide();
+  const text = A.map(a => `<b>${a.year}</b>${a.complete ? "" : ` (t/m dag ${a.days})`}<br>` +
+    `Gemiddeld: ${a.mean.toFixed(2)} °C<br><b>vs ${refName(d)}: ${f2(a.anom)} °C</b>` +
+    (d.pi_est ? `<br>vs pre-industrial (est.): ${f2(a.anom + d.pi_est)} °C` : ""));
+  Plotly.newPlot(el, [{
+    type: "bar", x: A.map(a => a.year), y: A.map(a => a.anom),
+    marker: {color: A.map(a => levelColor(d.key, a.anom)),
+             opacity: A.map(a => a.complete ? 1 : 0.45),
+             line: {color: A.map(a => a.complete ? "rgba(0,0,0,0)" : "#111"), width: 1}},
+    hovertext: text, hovertemplate: "%{hovertext}<extra></extra>", name: "Year average"}], {
+    margin: {l: 48, r: 10, t: 6, b: 28}, bargap: 0.15, showlegend: false,
+    hoverlabel: {bgcolor: "#fff", bordercolor: "#111", font: {color: "#111"}},
+    xaxis: {gridcolor: "#eee", fixedrange: !wide},
+    yaxis: {title: {text: `°C vs ${refName(d)}`, standoff: 4}, gridcolor: "#eee",
+            zeroline: true, zerolinecolor: "#999", fixedrange: !wide},
+    shapes: (d.key === "air" ? [1.5, 2] : d.key === "sst" ? [0.25, 0.5] : d.key === "nino" ? [0.5, -0.5] : [])
+      .map(y => ({type: "line", xref: "paper", x0: 0, x1: 1, y0: y, y1: y,
+                  line: {color: levelColor(d.key, y), width: 1, dash: "dot"}})),
+    plot_bgcolor: "#fff", paper_bgcolor: "#fff"},
+    {responsive: true, displaylogo: false, displayModeBar: false, showTips: false});
+}
+
 function recordsHTML(d) {
   let h = "";
   d.rows.forEach(r => {
@@ -350,12 +400,16 @@ function render(data) {
       <div class="body">
         <div><div class="chart" id="chart-${d.key}"></div>
              <div class="hint">Hover / tik op de grafiek voor de waarden van ${d.cy} · klik in de legenda om lijnen aan/uit te zetten (dubbelklik = alleen die lijn)${isWide() ? " · sleep om in te zoomen, dubbelklik om terug te gaan" : ""}</div></div>
-        <div class="records">${mapHTML(d.key)}${recordsHTML(d)}</div>
+        <div class="records">${mapHTML(d.key)}${recordsHTML(d)}${yearRowsHTML(d)}</div>
       </div>
+      ${d.annual && d.annual.length ? `<div class="sub2">Jaargemiddelden</div>
+        <div class="chart2" id="year-${d.key}"></div>
+        <div class="hint">Elke balk = gemiddelde van één kalenderjaar t.o.v. ${refName(d)} · lichte balk met rand = lopend jaar (nog niet compleet) · hover/tik voor details</div>` : ""}
     </section>`).join("") + (data.amoc ? amocHTML(data.amoc) : "");
   if (data.amoc) amocCharts(data.amoc);
   Object.keys(REGIONS).forEach(regionMap);
   Object.keys(CR_MAPS).forEach(loadCrMap);
+  data.datasets.forEach(yearChart);
   data.datasets.forEach(d => Plotly.newPlot(`chart-${d.key}`, traces(d), layout(d),
     {responsive: true, displaylogo: false, displayModeBar: isWide(), showTips: false,
      modeBarButtonsToRemove: ["select2d", "lasso2d", "autoScale2d", "toggleSpikelines"]}));
@@ -378,6 +432,7 @@ function render(data) {
     if (isWide() === wasWide) return;
     wasWide = isWide();
     if (data.amoc) amocCharts(data.amoc);
+    data.datasets.forEach(yearChart);
     data.datasets.forEach(d => {
       Plotly.relayout(`chart-${d.key}`, layout(d));
       Plotly.react(`chart-${d.key}`, document.getElementById(`chart-${d.key}`).data, layout(d),
