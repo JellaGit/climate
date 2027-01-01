@@ -1167,6 +1167,33 @@ def amoc_block():
     return dict(index=idx, rapid=rap)
 
 
+def monthly_means(c):
+    """Year x month grid of mean values and anomalies (None where no data)."""
+    import calendar
+    years = sorted(c["years"])
+    mean, anom, days = [], [], []
+    for y in years:
+        v = c["years"][y]
+        mr, ar, dr = [], [], []
+        start = 0
+        for m in range(1, 13):
+            n = calendar.monthrange(y, m)[1]
+            seg, ref = v[start:start + n], c["ref"][start:start + n]
+            ok = ~np.isnan(seg)
+            if ok.sum() >= 5:
+                mr.append(round(float(np.mean(seg[ok])), 2))
+                ar.append(round(float(np.mean(seg[ok] - ref[ok])), 2))
+            else:
+                mr.append(None)
+                ar.append(None)
+            dr.append(int(ok.sum()))
+            start += n
+        mean.append(mr)
+        anom.append(ar)
+        days.append(dr)
+    return dict(years=years, mean=mean, anom=anom, days=days)
+
+
 def annual_means(c):
     """Per calendar year: mean value and mean anomaly vs the reference line."""
     out = []
@@ -1221,6 +1248,7 @@ def export_json(contexts, outdir):
                         for o, l, col in ds["thresholds"]],
             rel=arr(c["rel"][cy]) if c.get("rel") is not None else None,
             annual=annual_means(c),
+            monthly=monthly_means(c),
             rows=rows,
         )
         out["datasets"].append(item)
