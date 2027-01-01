@@ -1167,6 +1167,22 @@ def amoc_block():
     return dict(index=idx, rapid=rap)
 
 
+def annual_means(c):
+    """Per calendar year: mean value and mean anomaly vs the reference line."""
+    out = []
+    for y in sorted(c["years"]):
+        n = 366 if is_leap(y) else 365
+        v = c["years"][y][:n]
+        ok = ~np.isnan(v)
+        if ok.sum() < 20:                      # (almost) no data this year
+            continue
+        anom = float(np.mean(v[ok] - c["ref"][:n][ok]))
+        out.append(dict(year=y, mean=round(float(np.mean(v[ok])), 3),
+                        anom=round(anom, 3), days=int(ok.sum()),
+                        complete=bool(ok.sum() == n)))
+    return out
+
+
 def export_json(contexts, outdir):
     """data.json for the interactive web page (docs/index.html)."""
     def arr(a):
@@ -1204,6 +1220,7 @@ def export_json(contexts, outdir):
             thresholds=[dict(off=o, label=l, color=col)
                         for o, l, col in ds["thresholds"]],
             rel=arr(c["rel"][cy]) if c.get("rel") is not None else None,
+            annual=annual_means(c),
             rows=rows,
         )
         out["datasets"].append(item)
